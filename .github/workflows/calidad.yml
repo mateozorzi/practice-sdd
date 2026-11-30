@@ -40,6 +40,9 @@ jobs:
   analisis:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash   # bash -eo pipefail: si el hook falla, el `| tee` no esconde el error
     steps:
       - uses: actions/checkout@v4
         with:
