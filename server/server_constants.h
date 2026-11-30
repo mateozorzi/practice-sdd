@@ -11,6 +11,7 @@ constexpr std::string_view LOBBY = "LOBBY";
 constexpr std::string_view GAME = "GAME";
 constexpr std::string_view GAME_LOOP = "GAME_LOOP";
 constexpr std::string_view GAME_MONITOR = "GAME_MONITOR";
+constexpr std::string_view POWER_UPS = "POWER_UPS";
 constexpr std::string_view SERVER = "SERVER";
 constexpr std::string_view SERVER_MAIN = "SERVER_MAIN";
 
@@ -28,6 +29,9 @@ constexpr std::string_view DEFAULT_USERNAME = "Player";
 constexpr uint8_t SENSOR_TYPE_MASK = 0xFF;
 constexpr uint8_t SENSOR_DATA_SHIFT = 8;
 constexpr float MIN_COLLISION_SPEED = 1.0f;
+
+// PowerUp
+constexpr int POWER_UP_HALF_SIZE_PIXELS = 15;
 
 constexpr float ANGLE_DOT_NORMALIZATION = 2.0f;
 constexpr float ANGLE_FACTOR_LOW_THRESHOLD = 0.5f;
@@ -56,6 +60,10 @@ constexpr float GAME_STEP = 1.0f / 60.0f;
 constexpr int VELOCITY_ITERATIONS = 10;
 constexpr int POSITION_ITERATIONS = 6;
 constexpr uint8_t INITIAL_RACE_INDEX = 0;
+
+// Player
+constexpr double EFFECT_TIME_EPSILON =
+        1e-6;  // seconds; absorbs rounding when time adds up per tick
 
 // Main
 constexpr uint8_t SUCCESS = 0;

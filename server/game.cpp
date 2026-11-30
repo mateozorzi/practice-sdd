@@ -1,17 +1,19 @@
 #include "game.h"
 
 #include "../common/constants.h"
+#include "../common/destructor_log.h"
 #include "../common/race_catalogue_dto.h"
 
 
 Game::Game(const uint8_t max_players, const ServerConfig& config, std::string name,
-           const RaceCatalogueDTO& selected_races):
+           const RaceCatalogueDTO& selected_races, PowerUpTypeGenerator type_generator):
         max_players(max_players),
         config(config),
         name(std::move(name)),
         command_queue(static_cast<size_t>(config.server.command_queue_capacity)),
         game_monitor(config),
-        game_loop(game_monitor, command_queue, max_players, config, selected_races) {}
+        game_loop(game_monitor, command_queue, max_players, config, selected_races,
+                  std::move(type_generator)) {}
 
 
 bool Game::is_full() const { return game_loop.is_full(); }
@@ -38,7 +40,7 @@ void Game::remove_player(const uint32_t player_id) {
     game_monitor.remove_player(player_id);
 }
 
-const std::string Game::get_name() const { return name; }
+const std::string& Game::get_name() const { return name; }
 
 uint8_t Game::get_max_players() const { return max_players; }
 
@@ -63,13 +65,12 @@ void Game::stop() {
 }
 
 Game::~Game() {
-
-    std::cerr << "[" << GAME << "] Stopping." << std::endl;
+    log_stopping(GAME);
     try {
-
         Game::stop();
     } catch (const std::exception& e) {
-
-        std::cerr << "[" << GAME << "] " << EXCEPTION_IN_DESTRUCTOR << e.what();
+        log_destructor_error(GAME, e.what());
+    } catch (...) {
+        log_destructor_error(GAME, "<unknown>");
     }
 }

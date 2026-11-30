@@ -31,7 +31,8 @@ public:
     Game& operator=(const Game&) = delete;
 
     explicit Game(uint8_t max_players, const ServerConfig& config, std::string name,
-                  const RaceCatalogueDTO& selected_races);
+                  const RaceCatalogueDTO& selected_races,
+                  PowerUpTypeGenerator type_generator = make_random_power_up_type_generator());
 
     bool is_full() const;
     bool is_empty() const;
@@ -40,7 +41,7 @@ public:
                                                                      const std::string& username);
     void remove_player(uint32_t player_id);
 
-    const std::string get_name() const;
+    const std::string& get_name() const;
     uint8_t get_max_players() const;
     uint8_t get_active_players() const;
     uint32_t get_next_player_id() const;

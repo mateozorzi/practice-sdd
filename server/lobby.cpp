@@ -5,13 +5,16 @@
 #include <sstream>
 #include <utility>
 
+#include "../common/destructor_log.h"
 #include "../common/race_catalogue_dto.h"
 
 #include "race_loader.h"
 
 
-Lobby::Lobby(const ServerConfig& server_config):
-        server_config(server_config), races(RaceLoader(server_config).load_races()) {}
+Lobby::Lobby(const ServerConfig& server_config, PowerUpTypeGeneratorFactory power_up_generators):
+        server_config(server_config),
+        races(RaceLoader(server_config).load_races()),
+        power_up_generators(std::move(power_up_generators)) {}
 
 
 std::optional<GameQueues> Lobby::create_new_game(const uint32_t player_id,
@@ -26,7 +29,8 @@ std::optional<GameQueues> Lobby::create_new_game(const uint32_t player_id,
 
     uint32_t game_id = player_id;
 
-    auto game = std::make_unique<Game>(max_players, server_config, name, selected_races);
+    auto game = std::make_unique<Game>(max_players, server_config, name, selected_races,
+                                       power_up_generators());
 
     auto queues = game->add_player(player_id, username);
     games.emplace(game_id, std::move(game));
@@ -138,13 +142,12 @@ void Lobby::stop() {
 
 
 Lobby::~Lobby() {
-
-    std::cerr << "[" << LOBBY << "] Stopping." << std::endl;
+    log_stopping(LOBBY);
     try {
-
         Lobby::stop();
     } catch (const std::exception& e) {
-
-        std::cerr << "[" << LOBBY << "] " << EXCEPTION_IN_DESTRUCTOR << e.what();
+        log_destructor_error(LOBBY, e.what());
+    } catch (...) {
+        log_destructor_error(LOBBY, "<unknown>");
     }
 }

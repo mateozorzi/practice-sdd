@@ -15,12 +15,14 @@ target_sources(nfs_server
     main.cpp
     npc.cpp
     player.cpp
+    power_up.cpp
     race_loader.cpp
     receiver.cpp
     sender.cpp
     server.cpp
     server_config_loader.cpp
     server_protocol.cpp
+    streets_grid.cpp
     PUBLIC
     # .h files
     acceptor.h
@@ -36,6 +38,7 @@ target_sources(nfs_server
     lobby.h
     npc.h
     player.h
+    power_up.h
     race_loader.h
     receiver.h
     sender.h
@@ -44,5 +47,6 @@ target_sources(nfs_server
     server_config_loader.h
     server_constants.h
     server_protocol.h
+    streets_grid.h
     world_creation_exception.h
     )

@@ -30,7 +30,7 @@
 #include "client_constants.h"
 
 MenuInterface::MenuInterface(ClientProtocol& protocol, int argc = 0, char** argv = nullptr):
-        protocol(protocol), app(argc, argv) {}
+        protocol(protocol), argc(argc), argv(argv), app(this->argc, this->argv) {}
 
 
 bool MenuInterface::car_selection(PlayerDTO& player) {
@@ -259,7 +259,7 @@ void MenuInterface::set_music(QObject* parent) {
             QUrl::fromLocalFile("/var/nfs/assets/music/Need for Speed II SE Soundtrack - Main Menu "
                                 "and Showcase Theme I - RonTaboga.mp3"));
 
-    audioOutput->setVolume(MUSIC_VOLUME);  // Volumen entre 0 y 100
+    audioOutput->setVolume(MUSIC_VOLUME);  // Volumen entre 0 y 1
 
     musicPlayer->setLoops(QMediaPlayer::Infinite);
     musicPlayer->play();
