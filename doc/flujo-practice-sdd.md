@@ -258,7 +258,7 @@ De los 94 hallazgos que había antes del SDD, 88 siguen iguales, 5 cambian de va
 | `common` | 51 → 55 | 1.222 → 1.283 | 9,36 → 9,39 |
 | `editor` | 19 → 20 | 832 → 857 | 9,47 → 9,46 |
 
-- **Code Health:** promedio de los archivos de la carpeta, ponderado por líneas, para que un archivo grande pese más que uno chico.
+- **Code Health:** promedio de los archivos de la carpeta.
 
 La caída se concentra en `server`, que es donde el SDD sumó más código, ya que es la que presenta el archivo mas comeplejo, el mapeo de las calles de cada mapa. Las otras tres carpetas quedan prácticamente iguales. En `client`, `game_logic.cpp` sigue siendo el archivo con más deuda del proyecto, pero conserva su puntaje aunque el hito 4 le agregó código, igual que en SonarCloud, donde su complejidad por método bajó un poco.
 
