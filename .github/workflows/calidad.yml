@@ -123,16 +123,46 @@ jobs:
           cs()    { curl -sf -H "Authorization: Bearer $CS_TOKEN" -H 'Accept: application/json' "https://api.codescene.io/v2/projects/$CS_ID/$1"; }
           guardar() { local f="$OUT/$TAG-$1"; shift; "$@" > "$f" || rm -f "$f"; }   # si falla, no hay archivo (no se estima)
 
+          # Recorre todas las páginas de un endpoint de Sonar y junta el arreglo <campo>.
+          sonar_todo() {   # sonar_todo <endpoint-con-parametros> <campo>
+            local url="$1" campo="$2" p=1 total=1 acum='[]' pag
+            while [ $(( (p - 1) * 500 )) -lt "$total" ] && [ "$p" -le 20 ]; do   # Sonar corta en 10.000 resultados
+              pag=$(sonar "$url&ps=500&p=$p") || return 1
+              total=$(echo "$pag" | jq '.paging.total // .total // 0')
+              acum=$(jq -c --argjson a "$acum" --arg c "$campo" '$a + (.[$c] // [])' <<< "$pag")
+              p=$((p + 1))
+            done
+            jq -n --argjson items "$acum" --argjson total "$total" --arg c "$campo" '{total: $total, ($c): $items}'
+          }
+
+          # Todas las métricas que ofrece SonarQube Cloud, pedidas en tandas de 50.
+          sonar_metricas() {
+            local claves medidas='[]' tanda
+            claves=$(sonar_todo "metrics/search?f=" metrics | jq -r '[.metrics[].key] | _nwise(50) | join(",")') || return 1
+            while read -r tanda; do
+              medidas=$(sonar "measures/component?component=$SONAR_KEY&metricKeys=$tanda&additionalFields=period" \
+                | jq -c --argjson m "$medidas" '$m + .component.measures') || return 1
+            done <<< "$claves"
+            jq -n --argjson m "$medidas" --arg k "$SONAR_KEY" '{component: {key: $k, measures: $m}}'
+          }
+
           if [ "${{ steps.sonar.outcome }}" = "success" ] || [ "${{ steps.sonar.outcome }}" = "failure" ]; then
-            M=alert_status,bugs,vulnerabilities,code_smells,security_hotspots,sqale_index,reliability_rating,security_rating,sqale_rating,coverage,new_coverage,duplicated_lines_density,new_duplicated_lines_density,complexity,cognitive_complexity,ncloc,new_bugs,new_vulnerabilities,new_code_smells,new_security_hotspots,new_lines
+            ARCH=ncloc,complexity,cognitive_complexity,bugs,vulnerabilities,code_smells,violations,sqale_index,sqale_rating,reliability_rating,security_rating,coverage,line_coverage,branch_coverage,uncovered_lines,duplicated_lines_density,duplicated_lines,functions,comment_lines_density
             guardar sonar-gate.json          sonar "qualitygates/project_status?projectKey=$SONAR_KEY"
-            guardar sonar-metricas.json      sonar "measures/component?component=$SONAR_KEY&metricKeys=$M"
-            guardar sonar-issues.json        sonar "issues/search?componentKeys=$SONAR_KEY&resolved=false&ps=500"
-            guardar sonar-issues-nuevos.json sonar "issues/search?componentKeys=$SONAR_KEY&resolved=false&inNewCodePeriod=true&ps=500"
+            guardar sonar-metricas.json      sonar_metricas
+            guardar sonar-archivos.json      sonar_todo "measures/component_tree?component=$SONAR_KEY&qualifiers=FIL&metricKeys=$ARCH" components
+            guardar sonar-issues.json        sonar_todo "issues/search?componentKeys=$SONAR_KEY&resolved=false" issues
+            guardar sonar-issues-nuevos.json sonar_todo "issues/search?componentKeys=$SONAR_KEY&resolved=false&inNewCodePeriod=true" issues
+            guardar sonar-hotspots.json      sonar_todo "hotspots/search?projectKey=$SONAR_KEY" hotspots
           fi
           if [ "${{ steps.codescene.outcome }}" = "success" ]; then
             guardar codescene.json       cs "analyses/latest"
             guardar codescene-files.json cs "analyses/latest/files?page=1&page_size=1000&order_by=code_health"
+            # Deuda técnica: necesita el id del análisis
+            CS_ANALISIS=$(jq -r '.id // empty' "$OUT/$TAG-codescene.json" 2>/dev/null || true)
+            if [ -n "$CS_ANALISIS" ]; then
+              guardar codescene-deuda.json cs "analyses/$CS_ANALISIS/technical-debt"
+            fi
           fi
 
           {
