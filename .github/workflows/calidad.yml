@@ -124,33 +124,49 @@ jobs:
           guardar() { local f="$OUT/$TAG-$1"; shift; "$@" > "$f" || rm -f "$f"; }   # si falla, no hay archivo (no se estima)
 
           # Recorre todas las páginas de un endpoint de Sonar y junta el arreglo <campo>.
+          # Las páginas van a archivos temporales: pasarlas como argumento a jq supera el límite del sistema.
           sonar_todo() {   # sonar_todo <endpoint-con-parametros> <campo>
-            local url="$1" campo="$2" p=1 total=1 acum='[]' pag
+            local url="$1" campo="$2" p=1 total=1 tmp
+            tmp=$(mktemp -d)
             while [ $(( (p - 1) * 500 )) -lt "$total" ] && [ "$p" -le 20 ]; do   # Sonar corta en 10.000 resultados
-              pag=$(sonar "$url&ps=500&p=$p") || return 1
-              total=$(echo "$pag" | jq '.paging.total // .total // 0')
-              acum=$(jq -c --argjson a "$acum" --arg c "$campo" '$a + (.[$c] // [])' <<< "$pag")
+              sonar "$url&ps=500&p=$p" > "$tmp/$(printf %02d "$p").json" || { rm -rf "$tmp"; return 1; }
+              total=$(jq '.paging.total // .total // 0' "$tmp/$(printf %02d "$p").json")
               p=$((p + 1))
             done
-            jq -n --argjson items "$acum" --argjson total "$total" --arg c "$campo" '{total: $total, ($c): $items}'
+            jq -s --arg c "$campo" '{total: (.[0].paging.total // .[0].total // 0), ($c): (map(.[$c] // []) | add)}' "$tmp"/*.json
+            rm -rf "$tmp"
           }
 
           # Todas las métricas que ofrece SonarQube Cloud, pedidas en tandas de 50.
           sonar_metricas() {
             local claves medidas='[]' tanda
-            claves=$(sonar_todo "metrics/search?f=" metrics | jq -r '[.metrics[].key] | _nwise(50) | join(",")') || return 1
+            claves=$(sonar_todo "metrics/search?f=" metrics | jq -r '[.metrics[].key] | . as $k | range(0; length; 50) | $k[.:.+50] | join(",")') || return 1
             while read -r tanda; do
-              medidas=$(sonar "measures/component?component=$SONAR_KEY&metricKeys=$tanda&additionalFields=period" \
+              medidas=$(sonar "measures/component?component=$SONAR_KEY&metricKeys=$tanda&additionalFields=periods" \
                 | jq -c --argjson m "$medidas" '$m + .component.measures') || return 1
             done <<< "$claves"
             jq -n --argjson m "$medidas" --arg k "$SONAR_KEY" '{component: {key: $k, measures: $m}}'
           }
 
+          # Métricas por archivo: junta las dos tandas por archivo (key) en una sola lista de measures.
+          sonar_archivos() {
+            local tmp; tmp=$(mktemp -d)
+            sonar_todo "measures/component_tree?component=$SONAR_KEY&qualifiers=FIL&metricKeys=$ARCH1" components > "$tmp/a.json" \
+              && sonar_todo "measures/component_tree?component=$SONAR_KEY&qualifiers=FIL&metricKeys=$ARCH2" components > "$tmp/b.json" \
+              || { rm -rf "$tmp"; return 1; }
+            jq -n --slurpfile a "$tmp/a.json" --slurpfile b "$tmp/b.json" '
+              ($b[0].components | map({key: .key, value: .measures}) | from_entries) as $m2
+              | {total: $a[0].total, components: [$a[0].components[] | .measures += ($m2[.key] // [])]}'
+            rm -rf "$tmp"
+          }
+
           if [ "${{ steps.sonar.outcome }}" = "success" ] || [ "${{ steps.sonar.outcome }}" = "failure" ]; then
-            ARCH=ncloc,complexity,cognitive_complexity,bugs,vulnerabilities,code_smells,violations,sqale_index,sqale_rating,reliability_rating,security_rating,coverage,line_coverage,branch_coverage,uncovered_lines,duplicated_lines_density,duplicated_lines,functions,comment_lines_density
+            # component_tree acepta como máximo 15 métricas por pedido: van en dos tandas
+            ARCH1=ncloc,complexity,cognitive_complexity,bugs,vulnerabilities,code_smells,violations,sqale_index,sqale_rating,reliability_rating,security_rating,functions,comment_lines_density
+            ARCH2=coverage,line_coverage,branch_coverage,uncovered_lines,uncovered_conditions,duplicated_lines_density,duplicated_lines,duplicated_blocks
             guardar sonar-gate.json          sonar "qualitygates/project_status?projectKey=$SONAR_KEY"
             guardar sonar-metricas.json      sonar_metricas
-            guardar sonar-archivos.json      sonar_todo "measures/component_tree?component=$SONAR_KEY&qualifiers=FIL&metricKeys=$ARCH" components
+            guardar sonar-archivos.json      sonar_archivos
             guardar sonar-issues.json        sonar_todo "issues/search?componentKeys=$SONAR_KEY&resolved=false" issues
             guardar sonar-issues-nuevos.json sonar_todo "issues/search?componentKeys=$SONAR_KEY&resolved=false&inNewCodePeriod=true" issues
             guardar sonar-hotspots.json      sonar_todo "hotspots/search?projectKey=$SONAR_KEY" hotspots
@@ -158,6 +174,54 @@ jobs:
           if [ "${{ steps.codescene.outcome }}" = "success" ]; then
             guardar codescene.json       cs "analyses/latest"
             guardar codescene-files.json cs "analyses/latest/files?page=1&page_size=1000&order_by=code_health"
+            # Resumen calculado desde codescene-files.json, limitado a las carpetas de sonar.sources
+            # (así es comparable con Sonar aunque CodeScene analice todo el repo). La API no da
+            # el detalle por función (líneas, cc), change coupling ni knowledge islands.
+            cat > "$RUNNER_TEMP/cs-resumen.jq" <<'JQ'
+            # Entrada: codescene-files.json. $alcance: carpetas (arreglo; vacío = todo el repo).
+            def ponderado: (map(.loc * .s) | add) / (map(.loc) | add) | . * 100 | round / 100;
+            def peor: min_by(.s) | {archivo: .path, code_health: .s};
+            def banda: if .s >= 9 then "verde" elif .s >= 4 then "amarillo" else "rojo" end;
+            [.files[]
+             | {path: (.path | sub("^[^/]+/"; "")), loc: .lines_of_code, s: .code_health.current_score,
+                hot: .hotspot, smells: .code_health_rule_violations}
+             | (.path | split("/")[0]) as $c
+             | select(($alcance | length) == 0 or ($alcance | any(.[]; . == $c)))
+            ] as $todos
+            | [$todos[] | select(.s | type == "number")] as $f
+            | ($f | map(.loc) | add) as $loc
+            | {
+                alcance: (if ($alcance | length) == 0 then "todo el repo" else $alcance end),
+                archivos: ($todos | length),
+                archivos_con_puntaje: ($f | length),
+                lineas_con_puntaje: $loc,
+                code_health_promedio: ($f | ponderado),
+                hotspot_code_health: ([$f[] | select(.hot)] | if length > 0 then ponderado else null end),
+                hotspots: ([$f[] | select(.hot)] | length),
+                peor_archivo: ($f | peor),
+                porcentaje_lineas: ($f | group_by(banda) | map({key: (.[0] | banda), value: ((map(.loc) | add) * 1000 / $loc | round / 10)})
+                                    | from_entries | {verde: (.verde // 0), amarillo: (.amarillo // 0), rojo: (.rojo // 0)}),
+                archivos_por_banda: {
+                  diez: ([$f[] | select(.s == 10)] | length),
+                  nueve_a_diez: ([$f[] | select(.s >= 9 and .s < 10)] | length),
+                  cuatro_a_nueve: ([$f[] | select(.s >= 4 and .s < 9)] | length),
+                  menos_de_cuatro: ([$f[] | select(.s < 4)] | length)
+                },
+                archivos_con_smells: ([$f[] | select(.smells | length > 0)] | length),
+                hallazgos: ([$f[].smells[] | .count // 1] | add // 0),
+                smells_por_tipo: ([$f[] | .path as $p | .smells[] | {smell: .code_smell, archivo: $p, count: (.count // 1)}]
+                                  | group_by(.smell)
+                                  | map({smell: .[0].smell, archivos: (map(.archivo) | unique | length), ocurrencias: (map(.count) | add),
+                                         lista: (map(.archivo) | unique)})
+                                  | sort_by(.ocurrencias) | reverse)
+              }
+          JQ
+            ALC=$(sed -n 's/^sonar\.sources=//p' sonar-project.properties 2>/dev/null | tr -d ' ' \
+              | jq -R -c 'split(",") | map(select(. != ""))' || true)
+            [ -n "$ALC" ] || ALC='[]'
+            if [ -f "$OUT/$TAG-codescene-files.json" ]; then
+              guardar codescene-resumen.json jq --argjson alcance "$ALC" -f "$RUNNER_TEMP/cs-resumen.jq" "$OUT/$TAG-codescene-files.json"
+            fi
             # Deuda técnica: necesita el id del análisis
             CS_ANALISIS=$(jq -r '.id // empty' "$OUT/$TAG-codescene.json" 2>/dev/null || true)
             if [ -n "$CS_ANALISIS" ]; then
